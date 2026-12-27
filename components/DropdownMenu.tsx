@@ -11,6 +11,7 @@ interface DropdownMenuProps<T extends Option> {
   current?: string;
   addCurrentLabel?: string;
   handleSelectCurrent?: (value: string) => void;
+  activeIndex?: number;
 }
 
 export default function DropdownMenu<T extends Option>({
@@ -22,6 +23,7 @@ export default function DropdownMenu<T extends Option>({
   current,
   addCurrentLabel,
   handleSelectCurrent,
+  activeIndex = -1,
 }: DropdownMenuProps<T>) {
   return (
     <div className="flex flex-col text-left absolute z-10 w-full mt-1 rounded-[10px] border border-(--dark-color) bg-(--light-color) overflow-hidden max-h-48 overflow-y-auto">
@@ -41,11 +43,16 @@ export default function DropdownMenu<T extends Option>({
           {addCurrentLabel}
         </button>
       )}
-      {options.map((option) => (
+      {options.map((option, index) => (
         <button
           key={option.id}
+          type="button"
           onClick={() => onSelect(option)}
-          className="w-full px-3 py-2 text-left cursor-pointer hover:bg-(--dark-color) hover:text-(--light-color)"
+          className={`w-full px-3 py-2 text-left cursor-pointer ${
+            index === activeIndex
+              ? "bg-(--dark-color) text-(--light-color)"
+              : "hover:bg-(--dark-color) hover:text-(--light-color)"
+          }`}
         >
           {option.name}
         </button>

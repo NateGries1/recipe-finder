@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import DropdownMenu from "@/components/DropdownMenu";
 
 type Option = { id: number; name: string };
@@ -32,6 +32,15 @@ export default function SearchInput<T extends Option>({
   required = false,
 }: SearchInputProps<T>) {
   const [show, setShow] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [query]);
+
+  useEffect(() => {
+    if (!show) setActiveIndex(-1);
+  }, [show]);
 
   return (
     <div className="relative">
@@ -41,13 +50,36 @@ export default function SearchInput<T extends Option>({
         required={required}
         onChange={(e) => {
           onQueryChange(e.target.value);
+          setActiveIndex(-1);
           setShow(true);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && handleEnter) {
+          if (e.key === "ArrowDown") {
             e.preventDefault();
+            setShow(true);
+            setActiveIndex((index) =>
+              options.length === 0
+                ? -1
+                : Math.min(index + 1, options.length - 1),
+            );
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setShow(true);
+            setActiveIndex((index) =>
+              options.length === 0 ? -1 : Math.max(index - 1, 0),
+            );
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+
+            if (activeIndex >= 0 && options[activeIndex]) {
+              onSelect(options[activeIndex]);
+            } else if (handleEnter) {
+              handleEnter(query);
+            }
+
             if (closeOnSelect) setShow(false);
-            handleEnter(query);
+          } else if (e.key === "Escape") {
+            setShow(false);
           }
         }}
         onFocus={() => setShow(true)}
@@ -58,6 +90,7 @@ export default function SearchInput<T extends Option>({
       {show && (
         <DropdownMenu
           options={options}
+          activeIndex={activeIndex}
           onSelect={(option) => {
             onSelect(option);
             if (closeOnSelect) setShow(false);

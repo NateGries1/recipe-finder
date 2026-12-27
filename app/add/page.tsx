@@ -25,6 +25,7 @@ export default function Add() {
   const [cuisines, setCuisines] = useState<Cuisine[]>([]);
   const [difficulties, setDifficulties] = useState<Difficulty[]>([]);
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
+  const [sources, setSources] = useState<{ id: number; name: string }[]>([]);
 
   // Auth
   const [passwordError, setPasswordError] = useState("");
@@ -60,13 +61,19 @@ export default function Add() {
   const [addSectionInput, setAddSectionInput] = useState<string>("");
 
   async function fetchData() {
-    const [sectionsRes, cuisinesRes, difficultyRes, ingredientsRes] =
-      await Promise.all([
-        supabase.from("sections").select("*"),
-        supabase.from("cuisines").select("*"),
-        supabase.from("difficulty").select("*"),
-        supabase.from("ingredients").select("*"),
-      ]);
+    const [
+      sectionsRes,
+      cuisinesRes,
+      difficultyRes,
+      ingredientsRes,
+      sourcesRes,
+    ] = await Promise.all([
+      supabase.from("sections").select("*"),
+      supabase.from("cuisines").select("*"),
+      supabase.from("difficulty").select("*"),
+      supabase.from("ingredients").select("*"),
+      supabase.from("recipes").select("source").not("source", "is", null),
+    ]);
 
     if (sectionsRes.error) console.error(sectionsRes.error);
 
@@ -76,6 +83,17 @@ export default function Add() {
 
     if (ingredientsRes.error) console.error(ingredientsRes.error);
 
+    if (sourcesRes.error) console.error(sourcesRes.error);
+
+    const uniqueSources = Array.from(
+      new Set(
+        (sourcesRes.data ?? [])
+          .map((recipe) => recipe.source?.trim())
+          .filter((source): source is string => Boolean(source)),
+      ),
+    ).map((source, index) => ({ id: index + 1, name: source }));
+
+    setSources(uniqueSources);
     setSections(sectionsRes.data ?? []);
     setCuisines(cuisinesRes.data ?? []);
     setDifficulties(difficultyRes.data ?? []);
@@ -179,6 +197,10 @@ export default function Add() {
     setCuisineInput(cuisine.name);
   }
 
+  function selectExistingSource(source: { id: number; name: string }) {
+    setRecipeSource(source.name);
+  }
+
   function addCuisine(cuisine: string) {
     setCuisineInput(cuisine);
   }
@@ -208,6 +230,10 @@ export default function Add() {
 
   const filteredSections = sections.filter((section) =>
     section.name.toLowerCase().includes(sectionInput.toLowerCase()),
+  );
+
+  const sourceOptions = sources.filter((source) =>
+    source.name.toLowerCase().includes(recipeSource.toLowerCase()),
   );
 
   const ingredientOptions = ingredients.filter((ingredient) =>
@@ -560,11 +586,15 @@ export default function Add() {
             <div className="flex-1">
               <p>Source</p>
 
-              <input
-                value={recipeSource}
-                onChange={(e) => setRecipeSource(e.target.value)}
-                className="rounded-[10px] border border-(--dark-color) h-10 lg:h-12.5 px-3 w-full bg-transparent"
+              <SearchInput
+                query={recipeSource}
+                onQueryChange={setRecipeSource}
+                options={sourceOptions}
+                onSelect={selectExistingSource}
                 placeholder="Cookbook, website, or person"
+                addCurrentLabel="+ New"
+                handleEnter={setRecipeSource}
+                handleSelectCurrent={setRecipeSource}
               />
             </div>
           </div>
