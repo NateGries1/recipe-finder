@@ -8,11 +8,21 @@ import { Cuisine, Difficulty, Ingredient, Section } from "@/types/database";
 import { Folder, Utensils, Book } from "@/components/Icons";
 import SelectButton from "@/components/SelectButton";
 import SearchInput from "@/components/SearchInput";
+import LoginPopup from "@/components/LoginPopup";
+import RecipeFormFields from "@/components/RecipeFormFields";
 
 const supabase = createClient();
 
 type View = "loggedOut" | "loggedIn" | "addRecipe" | "addSection";
 type IngredientTags = {
+  autoAdd: string[];
+  consider: string[];
+};
+type RecipeMetadata = {
+  section: string | null;
+  cuisine: string | null;
+  difficulty: string | null;
+  totalCookingTime: number | null;
   autoAdd: string[];
   consider: string[];
 };
@@ -28,11 +38,12 @@ export default function Add() {
   const [sources, setSources] = useState<{ id: number; name: string }[]>([]);
 
   // Auth
-  const [passwordError, setPasswordError] = useState("");
+  const [loginOpen, setLoginOpen] = useState(false);
 
   // Recipe fields
   const [recipeName, setRecipeName] = useState("");
   const [recipeSource, setRecipeSource] = useState("");
+  const [recipeSourceUrl, setRecipeSourceUrl] = useState("");
 
   const [sectionInput, setSectionInput] = useState("");
 
@@ -100,16 +111,6 @@ export default function Add() {
     setIngredients(ingredientsRes.data ?? []);
   }
 
-  async function handleLogin(formData: FormData) {
-    const { error } = await supabase.auth.signInWithPassword({
-      email: process.env.NEXT_PUBLIC_AUTH_EMAIL ?? "",
-      password: formData.get("password") as string,
-    });
-
-    if (error) setPasswordError(error.message);
-    else setView("loggedIn");
-  }
-
   async function handleAutoTag() {
     const trimmedName = recipeName.trim();
 
@@ -131,7 +132,14 @@ export default function Add() {
         },
         body: JSON.stringify({
           recipeName: trimmedName,
+          recipeSource: recipeSource.trim(),
+          sourceUrl: recipeSourceUrl.trim(),
           existingIngredients: ingredients.map((i) => i.name),
+          existingSections: sections.map((section) => section.name),
+          existingCuisines: cuisines.map((cuisine) => cuisine.name),
+          existingDifficulties: difficulties.map(
+            (difficulty) => difficulty.name,
+          ),
         }),
       });
 
@@ -152,7 +160,32 @@ export default function Add() {
         throw new Error(message);
       }
 
-      const tags: IngredientTags = data;
+      const tags: RecipeMetadata = data;
+
+      if (tags.section) {
+        const section = sections.find(
+          (item) => item.name.toLowerCase() === tags.section?.toLowerCase(),
+        );
+        if (section) setSectionInput(section.name);
+      }
+
+      if (tags.cuisine) {
+        const cuisine = cuisines.find(
+          (item) => item.name.toLowerCase() === tags.cuisine?.toLowerCase(),
+        );
+        if (cuisine) setCuisineInput(cuisine.name);
+      }
+
+      if (tags.difficulty) {
+        const difficulty = difficulties.find(
+          (item) => item.name.toLowerCase() === tags.difficulty?.toLowerCase(),
+        );
+        if (difficulty) setSelectedDifficulty(difficulty);
+      }
+
+      if (tags.totalCookingTime !== null) {
+        setTotalTime(tags.totalCookingTime);
+      }
 
       setAutoTags(tags.autoAdd ?? []);
       setConsiderTags(tags.consider ?? []);
@@ -389,101 +422,51 @@ export default function Add() {
     const sectionName = sectionInput.trim();
     const cuisineName = cuisineInput.trim();
 
-    if (!name) {
-      setRecipeError("Recipe name is required.");
-      return;
-    }
+    if (!name) return setRecipeError("Recipe name is required.");
+    if (!sectionName) return setRecipeError("Section is required.");
+    if (!cuisineName) return setRecipeError("Cuisine is required.");
+    if (!selectedDifficulty) return setRecipeError("Difficulty is required.");
+    if (totalTime === "")
+      return setRecipeError("Total cooking time is required.");
 
-    if (!sectionName) {
-      setRecipeError("Section is required.");
-      return;
-    }
-
-    if (!cuisineName) {
-      setRecipeError("Cuisine is required.");
-      return;
-    }
-
-    const section = await getOrCreateSection(sectionName);
-
-    if (!section) {
-      setRecipeError("Could not create section.");
-      return;
-    }
-
-    const cuisine = await getOrCreateCuisine(cuisineName);
-
-    if (!cuisine) {
-      setRecipeError("Could not create cuisine.");
-      return;
-    }
-
-    const ingredientRows = await Promise.all(
-      selectedIngredients
-        .map((ingredient) => ingredient.trim())
-        .filter((ingredient) => ingredient !== "")
-        .map((ingredient) => getOrCreateIngredient(ingredient)),
-    );
-
-    const validIngredients = ingredientRows.filter(
-      (ingredient): ingredient is Ingredient => ingredient !== null,
-    );
-
-    const { data: recipe, error } = await supabase
-      .from("recipes")
-      .insert({
+    const response = await fetch("/api/recipes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
         name,
-        source: recipeSource.trim() || null,
-        section_id: section.id,
-        cuisine_id: cuisine.id,
-        difficulty_id: selectedDifficulty?.id ?? null,
-        page_number: section.num_pages,
+        source: recipeSource.trim(),
+        source_url: recipeSourceUrl.trim(),
+        section: sectionName,
+        cuisine: cuisineName,
+        difficulty: selectedDifficulty.name,
         total_cooking_time: totalTime,
-      })
-      .select()
-      .single();
+        ingredients: selectedIngredients,
+      }),
+    });
 
-    if (error || !recipe) {
-      console.error(error);
-      setRecipeError("Issue adding recipe.");
+    const data = await response.json();
+
+    if (!response.ok) {
+      console.error("Recipe validation or create failed:", data);
+      setRecipeError(data.error ?? "Could not add the recipe.");
       return;
-    }
-
-    const recipeIngredients = validIngredients.map((ingredient) => ({
-      recipe_id: recipe.id,
-      ingredient_id: ingredient.id,
-    }));
-
-    if (recipeIngredients.length > 0) {
-      const { error: ingredientError } = await supabase
-        .from("recipe_ingredient")
-        .insert(recipeIngredients);
-
-      if (ingredientError) {
-        console.error(ingredientError);
-
-        setRecipeError("Recipe added but ingredients failed.");
-
-        return;
-      }
     }
 
     setRecipeSuccess(
-      `Recipe added! Put ${name} at the back of the ${section.name} section and label it page #${section.num_pages}.`,
+      `Recipe added! Put ${name} at the back of the ${data.section} section and label it page #${data.pageNumber}.`,
     );
 
     setRecipeName("");
     setRecipeSource("");
+    setRecipeSourceUrl("");
     setSectionInput("");
     setCuisineInput("");
     setSelectedDifficulty(null);
     setSelectedIngredients([]);
     setTotalTime("");
-
     setAutoTags([]);
     setConsiderTags([]);
     setAutoTagError("");
-
     fetchData();
   }
 
@@ -510,29 +493,17 @@ export default function Add() {
 
   const views: Record<View, React.ReactNode> = {
     loggedOut: (
-      <div className="w-full flex-1 px-4 flex flex-col justify-center gap-y-4 p-4 text-center">
+      <div className="w-full flex-1 px-4 flex flex-col justify-center items-center gap-y-4 p-4 text-center">
         <h1 className="text-2xl md:text-3xl">
           Log in before adding new recipes or sections.
         </h1>
-
-        <form
-          className="flex flex-col items-center justify-center gap-y-2 text-2xl"
-          action={handleLogin}
+        <button
+          type="button"
+          className="dark border-styles px-10 py-2 text-xl"
+          onClick={() => setLoginOpen(true)}
         >
-          <label htmlFor="password">Password</label>
-
-          <input
-            type="password"
-            name="password"
-            className="w-[80vw] max-w-75 text-2xl border-styles caret-gray-400 px-3"
-          />
-
-          {passwordError && (
-            <p className="text-red-500 text-xl">{passwordError}</p>
-          )}
-
-          <button type="submit">Login</button>
-        </form>
+          Login
+        </button>
       </div>
     ),
 
@@ -569,136 +540,38 @@ export default function Add() {
           action={handleAddRecipe}
           className="mt-10 flex flex-col rounded-2xl w-[clamp(350px,calc(350px+650*((100vw-393px)/1047)),1000px)] light px-8 py-8 text-[16px] sm:text-xl gap-y-5"
         >
-          {/* Name */}
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="flex-1">
-              <p>Recipe Name</p>
-
-              <input
-                value={recipeName}
-                onChange={(e) => setRecipeName(e.target.value)}
-                className="rounded-[10px] border border-(--dark-color) h-10 lg:h-12.5 px-3 w-full bg-transparent"
-                placeholder="Enter recipe name"
-                required
-              />
-            </div>
-
-            <div className="flex-1">
-              <p>Source</p>
-
-              <SearchInput
-                query={recipeSource}
-                onQueryChange={setRecipeSource}
-                options={sourceOptions}
-                onSelect={selectExistingSource}
-                placeholder="Cookbook, website, or person"
-                addCurrentLabel="+ New"
-                handleEnter={setRecipeSource}
-                handleSelectCurrent={setRecipeSource}
-              />
-            </div>
-          </div>
-
-          {/* Section */}
-
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div>
-              <p>Section</p>
-
-              <div className="relative">
-                <SearchInput
-                  query={sectionInput}
-                  onQueryChange={setSectionInput}
-                  options={sections}
-                  onSelect={selectExistingSection}
-                  placeholder="Choose section"
-                  addCurrentLabel="+ New"
-                  handleEnter={(value: string) => setSectionInput(value)}
-                  handleSelectCurrent={setSectionInput}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="flex-1">
-              <p>Cuisine</p>
-              <SearchInput
-                query={cuisineInput}
-                onQueryChange={setCuisineInput}
-                options={cuisines}
-                onSelect={selectExistingCuisine}
-                placeholder="Choose Cuisine"
-                addCurrentLabel="+ New"
-                handleEnter={setCuisineInput}
-                handleSelectCurrent={setCuisineInput}
-                required
-              />
-            </div>
-          </div>
-
-          {/* Cuisine + Difficulty */}
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="flex-1">
-              <p>Difficulty</p>
-              <SelectButton
-                options={difficulties}
-                value={selectedDifficulty}
-                onSelect={setSelectedDifficulty}
-                onClear={() => setSelectedDifficulty(null)}
-                placeholder="Select difficulty"
-              />
-            </div>
-            <div className="flex flex-col flex-1">
-              <p>Total Cooking Time (min)</p>
-              <input
-                type="number"
-                min={0}
-                value={totalTime}
-                onChange={(e) =>
-                  setTotalTime(
-                    e.target.value === "" ? "" : Number(e.target.value),
-                  )
-                }
-                className="rounded-[10px] border border-(--dark-color) h-10 lg:h-12.5 px-3 w-full bg-transparent"
-                placeholder="Any"
-              />
-            </div>
-          </div>
-
-          {/* Ingredients */}
-          <div>
-            <p>Ingredients</p>
-
-            <SearchInput
-              query={ingredientQuery}
-              onQueryChange={setIngredientQuery}
-              options={ingredientOptions}
-              onSelect={addExistingIngredient}
-              placeholder="Search ingredients"
-              addCurrentLabel="+ New"
-              handleEnter={handleEnterIngredient}
-              handleSelectCurrent={handleEnterIngredient}
-            />
-
-            {selectedIngredients.length > 0 && (
-              <div className="flex flex-wrap gap-2 mt-3">
-                {selectedIngredients.map((ingredient) => (
-                  <button
-                    type="button"
-                    key={ingredient}
-                    onClick={() =>
-                      setSelectedIngredients(
-                        selectedIngredients.filter((i) => i !== ingredient),
-                      )
-                    }
-                    className="px-3 py-1 rounded-full border text-sm"
-                  >
-                    {ingredient} ✕
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <RecipeFormFields
+            recipeName={recipeName}
+            onRecipeNameChange={setRecipeName}
+            recipeSource={recipeSource}
+            onRecipeSourceChange={setRecipeSource}
+            sourceOptions={sourceOptions}
+            recipeSourceUrl={recipeSourceUrl}
+            onRecipeSourceUrlChange={setRecipeSourceUrl}
+            sectionInput={sectionInput}
+            onSectionInputChange={setSectionInput}
+            sections={sections}
+            onSectionSelect={selectExistingSection}
+            cuisineInput={cuisineInput}
+            onCuisineInputChange={setCuisineInput}
+            cuisines={cuisines}
+            onCuisineSelect={selectExistingCuisine}
+            selectedDifficulty={selectedDifficulty}
+            onDifficultySelect={setSelectedDifficulty}
+            difficulties={difficulties}
+            totalTime={totalTime}
+            onTotalTimeChange={setTotalTime}
+            ingredientQuery={ingredientQuery}
+            onIngredientQueryChange={setIngredientQuery}
+            ingredientOptions={ingredientOptions}
+            onIngredientSelect={addExistingIngredient}
+            selectedIngredients={selectedIngredients}
+            onIngredientRemove={(ingredient) =>
+              setSelectedIngredients((previous) =>
+                previous.filter((item) => item !== ingredient),
+              )
+            }
+          />
 
           {/* AI Button */}
           <button
@@ -829,6 +702,11 @@ export default function Add() {
       )}
 
       {views[view]}
+      <LoginPopup
+        open={loginOpen}
+        onClose={() => setLoginOpen(false)}
+        onSuccess={() => setView("loggedIn")}
+      />
     </div>
   );
 }
