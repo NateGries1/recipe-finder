@@ -7,21 +7,51 @@ export async function POST(req: NextRequest) {
 
     const { recipeName, existingIngredients } = body;
 
-    if (typeof recipeName !== "string" || !Array.isArray(existingIngredients)) {
+    if (
+      typeof recipeName !== "string" ||
+      !recipeName.trim() ||
+      !Array.isArray(existingIngredients)
+    ) {
+      console.error("Ingredient tag request rejected:", {
+        recipeName,
+        existingIngredients,
+      });
+
       return NextResponse.json(
         { error: "Invalid request body" },
         { status: 400 },
       );
     }
 
-    const result = await getIngredientTags(recipeName, existingIngredients);
+    console.log("Generating ingredient tags for:", recipeName.trim());
+
+    const result = await getIngredientTags(
+      recipeName.trim(),
+      existingIngredients,
+    );
+
+    if (result.autoAdd.length === 0 && result.consider.length === 0) {
+      console.error("AI returned no ingredient tags for:", recipeName.trim());
+
+      return NextResponse.json(
+        { error: "AI returned no ingredient tags" },
+        { status: 502 },
+      );
+    }
 
     return NextResponse.json(result);
   } catch (error) {
-    console.error("Ingredient tag error:", error);
+    console.error("Ingredient tag API error:", {
+      message: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
+      error,
+    });
 
     return NextResponse.json(
-      { error: "Failed to generate ingredient tags" },
+      {
+        error: "Failed to generate ingredient tags",
+        details: error instanceof Error ? error.message : String(error),
+      },
       { status: 500 },
     );
   }

@@ -15,6 +15,7 @@ interface SearchInputProps<T extends Option> {
   onSelect: (option: T) => void;
   handleEnter?: (value: string) => void;
   handleSelectCurrent?: (value: string) => void;
+  required?: boolean;
 }
 
 export default function SearchInput<T extends Option>({
@@ -28,6 +29,7 @@ export default function SearchInput<T extends Option>({
   handleEnter,
   addCurrentLabel,
   handleSelectCurrent,
+  required = false,
 }: SearchInputProps<T>) {
   const [show, setShow] = useState(false);
 
@@ -36,6 +38,7 @@ export default function SearchInput<T extends Option>({
       <input
         type="text"
         value={query}
+        required={required}
         onChange={(e) => {
           onQueryChange(e.target.value);
           setShow(true);

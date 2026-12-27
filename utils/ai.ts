@@ -71,16 +71,26 @@ Return exactly this JSON schema:
     },
     onRetry: (error: unknown, attempt: number) => {
       console.warn(
-        `getIngredientTags retry #${attempt + 1}`,
+        `getIngredientTags retry #${attempt + 1} of ${MAX_RETRIES} failed:`,
         error instanceof Error ? error.message : error,
+        error,
       );
     },
   });
 
   if (aiResponse) {
-    const ingredients = CategoryMappingSchema.parse(JSON.parse(aiResponse));
-    return ingredients;
+    try {
+      const ingredients = CategoryMappingSchema.parse(JSON.parse(aiResponse));
+      console.log("Generated ingredient tags:", ingredients);
+      return ingredients;
+    } catch (error) {
+      console.error("Failed to parse validated AI ingredient tags:", error);
+      throw error;
+    }
   } else {
+    console.error(
+      `AI ingredient tagging failed after ${MAX_RETRIES} attempts for recipe: ${recipeName}`,
+    );
     return { autoAdd: [], consider: [] };
   }
 }
@@ -106,9 +116,19 @@ export const askAI = async (
     // Send the user message
     const response = await chat.sendMessage({ message: prompt });
     console.log("Text:", response.text);
-    return response.text as string;
+
+    if (!response.text) {
+      throw new Error("Gemini returned an empty response");
+    }
+
+    return response.text;
   } catch (error) {
-    console.error(error);
+    console.error("Gemini AI request failed:", {
+      prompt,
+      message: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
+      error,
+    });
     throw error;
   }
 };

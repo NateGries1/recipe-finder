@@ -110,6 +110,7 @@ export type Database = {
           name: string;
           page_number: number | null;
           section_id: number | null;
+          source: string | null;
           total_cooking_time: number;
         };
         Insert: {
@@ -120,6 +121,7 @@ export type Database = {
           name?: string;
           page_number?: number | null;
           section_id?: number | null;
+          source?: string | null;
           total_cooking_time: number;
         };
         Update: {
@@ -130,6 +132,7 @@ export type Database = {
           name?: string;
           page_number?: number | null;
           section_id?: number | null;
+          source?: string | null;
           total_cooking_time?: number;
         };
         Relationships: [

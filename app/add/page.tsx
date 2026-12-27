@@ -31,6 +31,7 @@ export default function Add() {
 
   // Recipe fields
   const [recipeName, setRecipeName] = useState("");
+  const [recipeSource, setRecipeSource] = useState("");
 
   const [sectionInput, setSectionInput] = useState("");
 
@@ -49,6 +50,7 @@ export default function Add() {
   const [autoTags, setAutoTags] = useState<string[]>([]);
   const [considerTags, setConsiderTags] = useState<string[]>([]);
   const [tagging, setTagging] = useState(false);
+  const [autoTagError, setAutoTagError] = useState("");
 
   // Status
   const [recipeSuccess, setRecipeSuccess] = useState("");
@@ -91,9 +93,17 @@ export default function Add() {
   }
 
   async function handleAutoTag() {
-    if (!recipeName) return;
+    const trimmedName = recipeName.trim();
+
+    if (!trimmedName) {
+      const message = "Enter a recipe name before using Auto Tag.";
+      console.warn("Auto Tag prevented:", message);
+      setAutoTagError(message);
+      return;
+    }
 
     setTagging(true);
+    setAutoTagError("");
 
     try {
       const res = await fetch("/api/ingredients", {
@@ -102,17 +112,34 @@ export default function Add() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          recipeName,
+          recipeName: trimmedName,
           existingIngredients: ingredients.map((i) => i.name),
         }),
       });
 
-      const data: IngredientTags = await res.json();
+      const data = await res.json();
 
-      setAutoTags(data.autoAdd ?? []);
-      setConsiderTags(data.consider ?? []);
+      if (!res.ok) {
+        const message =
+          data.details ??
+          data.error ??
+          `Auto Tag request failed (${res.status})`;
 
-      const autoIngredients = data.autoAdd ?? [];
+        console.error("Auto Tag API error:", {
+          status: res.status,
+          statusText: res.statusText,
+          response: data,
+        });
+
+        throw new Error(message);
+      }
+
+      const tags: IngredientTags = data;
+
+      setAutoTags(tags.autoAdd ?? []);
+      setConsiderTags(tags.consider ?? []);
+
+      const autoIngredients = tags.autoAdd ?? [];
 
       setSelectedIngredients((prev) => {
         const existing = new Set(prev.map((i) => i.toLowerCase()));
@@ -122,8 +149,23 @@ export default function Add() {
           ...autoIngredients.filter((i) => !existing.has(i.toLowerCase())),
         ];
       });
+
+      if (autoIngredients.length === 0 && (tags.consider ?? []).length === 0) {
+        const message = "Auto Tag returned no ingredient suggestions.";
+        console.warn("Auto Tag returned empty results:", data);
+        setAutoTagError(message);
+      }
     } catch (error) {
-      console.error(error);
+      const message =
+        error instanceof Error ? error.message : "Unknown Auto Tag error";
+
+      console.error("Auto Tag failed:", {
+        message,
+        stack: error instanceof Error ? error.stack : undefined,
+        error,
+      });
+
+      setAutoTagError(`Auto Tag failed: ${message}`);
     } finally {
       setTagging(false);
     }
@@ -156,8 +198,10 @@ export default function Add() {
   }
 
   function addIngredient(ingredient: string) {
-    if (!selectedIngredients.some((i) => i === ingredient)) {
-      setSelectedIngredients([...selectedIngredients, ingredient]);
+    const name = ingredient.trim();
+
+    if (name && !selectedIngredients.some((i) => i === name)) {
+      setSelectedIngredients([...selectedIngredients, name]);
     }
     setIngredientQuery("");
   }
@@ -197,10 +241,14 @@ export default function Add() {
   }, [selectedIngredients]);
 
   async function getOrCreateSection(name: string): Promise<Section | null> {
+    const trimmedName = name.trim();
+
+    if (!trimmedName) return null;
+
     const { data: existing, error } = await supabase
       .from("sections")
       .select("*")
-      .eq("name", name)
+      .eq("name", trimmedName)
       .single();
 
     if (error && error.code !== "PGRST116") {
@@ -229,7 +277,7 @@ export default function Add() {
     const { data, error: insertError } = await supabase
       .from("sections")
       .insert({
-        name,
+        name: trimmedName,
         num_pages: 1,
       })
       .select()
@@ -243,11 +291,15 @@ export default function Add() {
     return data;
   }
 
-  async function getOrCreateCuisine(name: string): Promise<Section | null> {
+  async function getOrCreateCuisine(name: string): Promise<Cuisine | null> {
+    const trimmedName = name.trim();
+
+    if (!trimmedName) return null;
+
     const { data: existing, error } = await supabase
       .from("cuisines")
       .select("*")
-      .eq("name", name)
+      .eq("name", trimmedName)
       .single();
 
     if (error && error.code !== "PGRST116") {
@@ -262,7 +314,7 @@ export default function Add() {
     const { data, error: insertError } = await supabase
       .from("cuisines")
       .insert({
-        name,
+        name: trimmedName,
       })
       .select()
       .single();
@@ -278,11 +330,15 @@ export default function Add() {
   async function getOrCreateIngredient(
     name: string,
   ): Promise<Ingredient | null> {
+    const trimmedName = name.trim();
+
+    if (!trimmedName) return null;
+
     const { data, error } = await supabase
       .from("ingredients")
       .upsert(
         {
-          name,
+          name: trimmedName,
         },
         {
           onConflict: "name",
@@ -304,20 +360,32 @@ export default function Add() {
     setRecipeSuccess("");
 
     const name = recipeName.trim();
+    const sectionName = sectionInput.trim();
+    const cuisineName = cuisineInput.trim();
 
     if (!name) {
       setRecipeError("Recipe name is required.");
       return;
     }
 
-    const section = await getOrCreateSection(sectionInput);
+    if (!sectionName) {
+      setRecipeError("Section is required.");
+      return;
+    }
+
+    if (!cuisineName) {
+      setRecipeError("Cuisine is required.");
+      return;
+    }
+
+    const section = await getOrCreateSection(sectionName);
 
     if (!section) {
       setRecipeError("Could not create section.");
       return;
     }
 
-    const cuisine = await getOrCreateCuisine(cuisineInput);
+    const cuisine = await getOrCreateCuisine(cuisineName);
 
     if (!cuisine) {
       setRecipeError("Could not create cuisine.");
@@ -325,9 +393,10 @@ export default function Add() {
     }
 
     const ingredientRows = await Promise.all(
-      selectedIngredients.map((ingredient) =>
-        getOrCreateIngredient(ingredient),
-      ),
+      selectedIngredients
+        .map((ingredient) => ingredient.trim())
+        .filter((ingredient) => ingredient !== "")
+        .map((ingredient) => getOrCreateIngredient(ingredient)),
     );
 
     const validIngredients = ingredientRows.filter(
@@ -337,9 +406,10 @@ export default function Add() {
     const { data: recipe, error } = await supabase
       .from("recipes")
       .insert({
-        name: recipeName,
+        name,
+        source: recipeSource.trim() || null,
         section_id: section.id,
-        cuisine_id: cuisine.id ?? null,
+        cuisine_id: cuisine.id,
         difficulty_id: selectedDifficulty?.id ?? null,
         page_number: section.num_pages,
         total_cooking_time: totalTime,
@@ -377,21 +447,24 @@ export default function Add() {
     );
 
     setRecipeName("");
+    setRecipeSource("");
     setSectionInput("");
     setCuisineInput("");
     setSelectedDifficulty(null);
     setSelectedIngredients([]);
     setTotalTime("");
-    setRecipeError("");
 
     setAutoTags([]);
     setConsiderTags([]);
+    setAutoTagError("");
 
     fetchData();
   }
 
   async function handleAddSection(formData: FormData) {
-    const name = addSectionInput;
+    const name = addSectionInput.trim();
+
+    if (!name) return;
 
     const { error } = await supabase.from("sections").upsert(
       {
@@ -425,7 +498,7 @@ export default function Add() {
           <input
             type="password"
             name="password"
-            className="w-[80vw] max-w-[300px] text-2xl border-styles caret-gray-400 px-3"
+            className="w-[80vw] max-w-75 text-2xl border-styles caret-gray-400 px-3"
           />
 
           {passwordError && (
@@ -471,15 +544,29 @@ export default function Add() {
           className="mt-10 flex flex-col rounded-2xl w-[clamp(350px,calc(350px+650*((100vw-393px)/1047)),1000px)] light px-8 py-8 text-[16px] sm:text-xl gap-y-5"
         >
           {/* Name */}
-          <div>
-            <p>Recipe Name</p>
+          <div className="flex flex-col sm:flex-row gap-4">
+            <div className="flex-1">
+              <p>Recipe Name</p>
 
-            <input
-              value={recipeName}
-              onChange={(e) => setRecipeName(e.target.value)}
-              className="rounded-[10px] border border-(--dark-color) h-10 lg:h-12.5 px-3 w-full bg-transparent"
-              placeholder="Enter recipe name"
-            />
+              <input
+                value={recipeName}
+                onChange={(e) => setRecipeName(e.target.value)}
+                className="rounded-[10px] border border-(--dark-color) h-10 lg:h-12.5 px-3 w-full bg-transparent"
+                placeholder="Enter recipe name"
+                required
+              />
+            </div>
+
+            <div className="flex-1">
+              <p>Source</p>
+
+              <input
+                value={recipeSource}
+                onChange={(e) => setRecipeSource(e.target.value)}
+                className="rounded-[10px] border border-(--dark-color) h-10 lg:h-12.5 px-3 w-full bg-transparent"
+                placeholder="Cookbook, website, or person"
+              />
+            </div>
           </div>
 
           {/* Section */}
@@ -498,6 +585,7 @@ export default function Add() {
                   addCurrentLabel="+ New"
                   handleEnter={(value: string) => setSectionInput(value)}
                   handleSelectCurrent={setSectionInput}
+                  required
                 />
               </div>
             </div>
@@ -513,6 +601,7 @@ export default function Add() {
                 addCurrentLabel="+ New"
                 handleEnter={setCuisineInput}
                 handleSelectCurrent={setCuisineInput}
+                required
               />
             </div>
           </div>
@@ -590,6 +679,10 @@ export default function Add() {
           >
             {tagging ? "Generating..." : "Auto Tag"}
           </button>
+
+          {autoTagError && (
+            <p className="text-red-500 text-center">{autoTagError}</p>
+          )}
 
           {/* AI Suggestions */}
           {autoTags.length > 0 && (
@@ -682,6 +775,7 @@ export default function Add() {
               onChange={(e) => setAddSectionInput(e.target.value)}
               className="rounded-[10px] border border-(--dark-color) h-10 lg:h-12.5 px-3 w-full bg-transparent"
               placeholder="Enter section name"
+              required
             />
           </div>
 
